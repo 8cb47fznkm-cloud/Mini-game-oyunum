@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mini Oyun Merkezi • 4+ Oyuncu Lobi</title>
+  <title>Mini Oyun Merkezi • Ortak Oda & 4+ Oyuncu Lobi</title>
   <style>
     :root {
       --bg: #0f1021;
@@ -78,6 +78,7 @@
 
     .pill.ok { color: var(--ok); border-color: rgba(41, 209, 125, 0.35); }
     .pill.warn { color: var(--warn); border-color: rgba(255, 190, 59, 0.35); }
+    .pill.sync { color: var(--accent-2); border-color: rgba(0, 212, 182, 0.35); }
 
     .grid-2 {
       display: grid;
@@ -214,7 +215,7 @@
     }
 
     .target-box {
-      font-size: 1.5rem;
+      font-size: 1.4rem;
       font-weight: 800;
       text-align: center;
       padding: 14px;
@@ -250,6 +251,17 @@
       font-size: 0.88rem;
       color: var(--warn);
     }
+
+    .share-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      word-break: break-all;
+      margin-top: 10px;
+    }
   </style>
 </head>
 <body>
@@ -257,12 +269,43 @@
     <div class="card topbar">
       <div class="brand">
         <h1>🎮 Kahoot Tarzı Mini Oyun Lobisi</h1>
-        <p>İsimsiz gir, avatarını ve adını özelleştir, en az 4 kişi "Hazırım" deyince başla!</p>
+        <p>Diğer cihazlarla aynı oda kodunu kullan, avatar seç, 4+ kişi "Hazırım" deyince başla!</p>
       </div>
       <div class="row">
         <span id="statusPill" class="pill warn">En az 4 oyuncu ve herkes Hazırım olmalı</span>
         <button id="demoBtn" class="btn secondary" type="button">+ Hızlı Oyuncu Ekle</button>
-        <button id="resetBtn" class="btn secondary" type="button">Sıfırla</button>
+        <button id="resetBtn" class="btn secondary" type="button">Odayı Sıfırla</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="topbar">
+        <div>
+          <h2 style="margin:0;">🔗 Ortak Oda Bağlantısı (Farklı Cihazlar İçin)</h2>
+          <p style="margin:4px 0 0;color:var(--muted);font-size:0.86rem;">
+            Aynı linki veya aynı <strong>Oda Kodu</strong>nu diğer telefonlarda açarak aynı lobiye katılabilirsin.
+          </p>
+        </div>
+        <span id="syncPill" class="pill sync">Oda: ANAODA</span>
+      </div>
+
+      <div class="grid-2" style="margin-top:12px;">
+        <div>
+          <label for="roomCodeInput">Oda Kodu</label>
+          <div class="row">
+            <input id="roomCodeInput" type="text" maxlength="16" placeholder="Örn: ODA123" style="flex:1;min-width:140px;" />
+            <button id="joinRoomBtn" class="btn" type="button">Odaya Geç</button>
+            <button id="newRoomBtn" class="btn secondary" type="button">Yeni Kod</button>
+          </div>
+        </div>
+        <div>
+          <label>Davet Linki</label>
+          <div class="row">
+            <button id="copyInviteBtn" class="btn ok" type="button">Davet Linkini Kopyala</button>
+            <span id="copyFeedback" style="font-size:0.85rem;color:var(--ok);"></span>
+          </div>
+          <div id="inviteUrlBox" class="share-box"></div>
+        </div>
       </div>
     </div>
 
@@ -353,12 +396,15 @@
       { id: "final-yarisi", title: "Final Refleks Yarışı", cat: "Refleks", desc: "Son turda puanını katla." }
     ];
 
-    const STORAGE_KEY = "kahoot_mini_hub_state_v1";
-    const DEVICE_KEY = "kahoot_mini_hub_device_v1";
-    const channel = ("BroadcastChannel" in window) ? new BroadcastChannel("kahoot_mini_hub_chan") : null;
+    const DEVICE_KEY = "kahoot_mini_hub_device_v3";
+    const ROOM_HASH_PREFIX = "#room=";
 
     function uid() {
       return "p_" + Math.random().toString(36).slice(2, 9);
+    }
+
+    function randomRoomCode() {
+      return Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(2, 8) || "LOBI01";
     }
 
     function getDeviceId() {
@@ -370,32 +416,163 @@
       return id;
     }
 
+    function getRoomCodeFromUrl() {
+      const h = window.location.hash || "";
+      if (h.startsWith(ROOM_HASH_PREFIX)) {
+        const rawPart = h.slice(ROOM_HASH_PREFIX.length).split("&")[0];
+        const clean = rawPart.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+        if (clean) return clean;
+      }
+      const params = new URLSearchParams(window.location.search);
+      const q = (params.get("room") || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+      return q || "ANAODA";
+    }
+
+    let currentRoom = getRoomCodeFromUrl();
+    const myDeviceId = getDeviceId();
+
+    function storageKeyForRoom(room) {
+      return "kahoot_mini_hub_room_" + room;
+    }
+
     function defaultState() {
       const myId = uid();
       return {
+        room: currentRoom,
         players: [
-          { id: myId, deviceId: getDeviceId(), name: "Misafir #1", avatar: AVATARS[0], ready: false, score: 0 }
+          { id: myId, deviceId: myDeviceId, name: "Misafir #1", avatar: AVATARS[0], ready: false, score: 0 }
         ],
         votes: {},
         activeGame: null,
-        roundData: {}
+        roundData: {},
+        updatedAt: Date.now()
       };
     }
 
-    function loadState() {
+    function encodeStateToHash(st) {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return defaultState();
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed.players)) return defaultState();
-        return parsed;
+        const compact = {
+          r: currentRoom,
+          p: st.players.map(x => [x.id, x.deviceId, x.name, x.avatar, x.ready ? 1 : 0, x.score || 0]),
+          v: st.votes || {},
+          g: st.activeGame || null,
+          t: st.updatedAt || Date.now()
+        };
+        const json = JSON.stringify(compact);
+        const bytes = new TextEncoder().encode(json);
+        let bin = "";
+        bytes.forEach(b => { bin += String.fromCharCode(b); });
+        const b64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        if (b64.length < 18000) {
+          const nextHash = `#room=${currentRoom}&s=${b64}`;
+          if (window.location.hash !== nextHash) {
+            history.replaceState(null, "", nextHash);
+          }
+        }
+      } catch {}
+    }
+
+    function decodeStateFromHash() {
+      try {
+        const h = window.location.hash || "";
+        const match = h.match(/&s=([A-Za-z0-9\-_]+)/);
+        if (!match) return null;
+        let b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
+        while (b64.length % 4) b64 += "=";
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const json = new TextDecoder().decode(bytes);
+        const compact = JSON.parse(json);
+        if (!Array.isArray(compact.p)) return null;
+        return {
+          room: currentRoom,
+          players: compact.p.map(row => ({
+            id: row[0],
+            deviceId: row[1],
+            name: row[2],
+            avatar: row[3],
+            ready: Boolean(row[4]),
+            score: Number(row[5] || 0)
+          })),
+          votes: compact.v || {},
+          activeGame: compact.g || null,
+          roundData: {},
+          updatedAt: Number(compact.t || Date.now())
+        };
       } catch {
-        return defaultState();
+        return null;
       }
     }
 
-    let state = loadState();
-    const myDeviceId = getDeviceId();
+    function loadRoomState(room) {
+      const hashState = decodeStateFromHash();
+      let localState = null;
+      try {
+        const raw = localStorage.getItem(storageKeyForRoom(room));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.players)) localState = parsed;
+        }
+      } catch {}
+
+      if (hashState && localState) {
+        return (hashState.updatedAt || 0) >= (localState.updatedAt || 0) ? hashState : localState;
+      }
+      return hashState || localState || defaultState();
+    }
+
+    let state = loadRoomState(currentRoom);
+    let channel = null;
+
+    function setupChannel(room) {
+      if (channel) {
+        try { channel.close(); } catch {}
+      }
+      channel = ("BroadcastChannel" in window) ? new BroadcastChannel("kahoot_room_" + room) : null;
+      if (channel) {
+        channel.onmessage = (ev) => {
+          if (ev.data && ev.data.type === "STATE_SYNC" && ev.data.state) {
+            if ((ev.data.state.updatedAt || 0) >= (state.updatedAt || 0)) {
+              state = ev.data.state;
+              ensureMyPlayer();
+              localStorage.setItem(storageKeyForRoom(currentRoom), JSON.stringify(state));
+              renderAll(false);
+            }
+          }
+        };
+      }
+    }
+
+    setupChannel(currentRoom);
+
+    window.addEventListener("storage", (ev) => {
+      if (ev.key === storageKeyForRoom(currentRoom) && ev.newValue) {
+        try {
+          const incoming = JSON.parse(ev.newValue);
+          if ((incoming.updatedAt || 0) >= (state.updatedAt || 0)) {
+            state = incoming;
+            ensureMyPlayer();
+            renderAll(false);
+          }
+        } catch {}
+      }
+    });
+
+    window.addEventListener("hashchange", () => {
+      const nextRoom = getRoomCodeFromUrl();
+      if (nextRoom !== currentRoom) {
+        switchToRoom(nextRoom, false);
+      } else {
+        const fromHash = decodeStateFromHash();
+        if (fromHash && (fromHash.updatedAt || 0) > (state.updatedAt || 0)) {
+          state = fromHash;
+          ensureMyPlayer();
+          localStorage.setItem(storageKeyForRoom(currentRoom), JSON.stringify(state));
+          renderAll(false);
+        }
+      }
+    });
 
     function ensureMyPlayer() {
       let me = state.players.find(p => p.deviceId === myDeviceId);
@@ -414,34 +591,37 @@
       return me;
     }
 
-    function saveState(broadcast = true) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    function getInviteLink() {
+      const base = window.location.href.split("#")[0].split("?")[0];
+      return `${base}#room=${currentRoom}`;
+    }
+
+    function saveState(broadcast = true, updateHash = true) {
+      state.room = currentRoom;
+      state.updatedAt = Date.now();
+      localStorage.setItem(storageKeyForRoom(currentRoom), JSON.stringify(state));
+      if (updateHash) {
+        encodeStateToHash(state);
+      }
       if (broadcast && channel) {
         channel.postMessage({ type: "STATE_SYNC", state });
       }
       renderAll();
     }
 
-    if (channel) {
-      channel.onmessage = (ev) => {
-        if (ev.data && ev.data.type === "STATE_SYNC" && ev.data.state) {
-          state = ev.data.state;
-          ensureMyPlayer();
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-          renderAll();
-        }
-      };
-    }
-
-    window.addEventListener("storage", (ev) => {
-      if (ev.key === STORAGE_KEY && ev.newValue) {
-        try {
-          state = JSON.parse(ev.newValue);
-          ensureMyPlayer();
-          renderAll();
-        } catch {}
+    function switchToRoom(newRoom, resetIfEmpty = true) {
+      const clean = (newRoom || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "") || "ANAODA";
+      stopCamera();
+      currentRoom = clean;
+      setupChannel(currentRoom);
+      state = loadRoomState(currentRoom);
+      ensureMyPlayer();
+      if (resetIfEmpty && !state.updatedAt) {
+        state.updatedAt = Date.now();
       }
-    });
+      history.replaceState(null, "", `#room=${currentRoom}`);
+      saveState(true, true);
+    }
 
     function canStart() {
       return state.players.length >= 4 && state.players.every(p => Boolean(p.ready));
@@ -674,21 +854,30 @@
           alert("AR görevi tamamlandı! +25 puan eklendi.");
         };
       } else if (game.id === "uno") {
-        const top = `${state.roundData.unoColor} ${state.roundData.unoNumber}`;
+        const top = `${state.roundData.unoColor || "Kırmızı"} ${state.roundData.unoNumber || 5}`;
+        const cards = state.roundData.unoCards || [
+          { color: "Kırmızı", num: 5 },
+          { color: "Mavi", num: 5 },
+          { color: "Sarı", num: 8 },
+          { color: "Yeşil", num: 2 }
+        ];
         body.innerHTML = `<div class="target-box">Ortadaki Kart: ${top}</div><div id="unoHand" class="row"></div>`;
         const hand = document.getElementById("unoHand");
-        state.roundData.unoCards.forEach((c, idx) => {
+        cards.forEach((c, idx) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn secondary";
           btn.textContent = `${c.color} ${c.num}`;
           btn.onclick = () => {
-            if (c.color === state.roundData.unoColor || c.num === state.roundData.unoNumber) {
+            const curColor = state.roundData.unoColor || "Kırmızı";
+            const curNum = state.roundData.unoNumber || 5;
+            if (c.color === curColor || c.num === curNum) {
               state.roundData.unoColor = c.color;
               state.roundData.unoNumber = c.num;
-              state.roundData.unoCards.splice(idx, 1);
+              cards.splice(idx, 1);
+              state.roundData.unoCards = cards;
               addScore(me.id, 20);
-              if (state.roundData.unoCards.length === 0) {
+              if (cards.length === 0) {
                 addScore(me.id, 50);
                 state.roundData.unoCards = [
                   { color: "Kırmızı", num: c.num },
@@ -736,12 +925,20 @@
       });
     }
 
-    function renderAll() {
+    function renderAll(updateHash = true) {
       const me = ensureMyPlayer();
       const pill = document.getElementById("statusPill");
       const gateNotice = document.getElementById("gateNotice");
       const readyBtn = document.getElementById("readyToggleBtn");
       const nickInput = document.getElementById("nickInput");
+      const roomInput = document.getElementById("roomCodeInput");
+      const syncPill = document.getElementById("syncPill");
+
+      if (document.activeElement !== roomInput) {
+        roomInput.value = currentRoom;
+      }
+      syncPill.textContent = `Oda: ${currentRoom}`;
+      document.getElementById("inviteUrlBox").textContent = getInviteLink();
 
       if (document.activeElement !== nickInput) {
         nickInput.value = me.name.startsWith("Misafir #") ? "" : me.name;
@@ -760,7 +957,32 @@
       renderGames(me);
       renderStage(me);
       renderScoreboard();
+
+      if (updateHash) {
+        encodeStateToHash(state);
+      }
     }
+
+    document.getElementById("joinRoomBtn").onclick = () => {
+      const val = document.getElementById("roomCodeInput").value;
+      switchToRoom(val, true);
+    };
+
+    document.getElementById("newRoomBtn").onclick = () => {
+      switchToRoom(randomRoomCode(), true);
+    };
+
+    document.getElementById("copyInviteBtn").onclick = async () => {
+      const link = getInviteLink();
+      const fb = document.getElementById("copyFeedback");
+      try {
+        await navigator.clipboard.writeText(link);
+        fb.textContent = "Link kopyalandı!";
+      } catch {
+        fb.textContent = "Link aşağıda hazır.";
+      }
+      setTimeout(() => { fb.textContent = ""; }, 2500);
+    };
 
     document.getElementById("saveProfileBtn").onclick = () => {
       const me = ensureMyPlayer();
@@ -792,7 +1014,7 @@
 
     document.getElementById("resetBtn").onclick = () => {
       stopCamera();
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(storageKeyForRoom(currentRoom));
       state = defaultState();
       saveState();
     };
@@ -803,7 +1025,8 @@
       saveState();
     };
 
-    saveState(false);
+    ensureMyPlayer();
+    saveState(true, true);
   </script>
 </body>
 </html>
